@@ -1,0 +1,222 @@
+#!/bin/zsh
+# daily-image: the command you type to control the daily wallpaper.
+# Run `daily-image help` to see everything it can do.
+#
+# Installed files (install.sh copies them from the repo):
+#   this command ............ ~/.local/bin/daily-image
+#   the scheduled job ....... ~/.local/bin/daily-image.sh   (started by launchd)
+#   docs .................... ~/.local/bin/daily-image.md   (the repo's README.md)
+#   pictures + history ...... ~/Pictures/DailyImages/
+set -u
+
+HERE=${0:A:h}                   # the folder this command is in (~/.local/bin, or bin/ in the repo)
+JOB="$HERE/daily-image.sh"
+README="$HERE/daily-image.md"; [[ -f "$README" ]] || README="$HERE/../README.md"
+DIR="${DAILY_DIR:-$HOME/Pictures/DailyImages}"
+FAV="$DIR/Favorites"
+HIST="$DIR/history.json"
+PLIST="$HOME/Library/LaunchAgents/com.user.dailyimage.plist"
+LABEL="gui/$(id -u)/com.user.dailyimage"
+JQ=/usr/bin/jq
+
+
+# ============================================================================
+#  help
+# ============================================================================
+cmd_help() {
+  print "daily-image: control the daily wallpaper
+
+Schedule:  09:00 Bing photo · 13:00 Wikimedia photo · 19:00 your favorite (no download)
+
+PICTURES
+  daily-image next                 get the next picture now (the next slot not done today)
+  daily-image show morning         get a Bing photo now
+  daily-image show afternoon       get a Wikimedia photo now
+  daily-image show evening         show your favorite now
+  daily-image open                 open the pictures folder in Finder
+
+FAVORITES (shown every evening from 19:00)
+  daily-image fav                  save the picture showing now
+  daily-image fav FILE             save any picture (jpg, jpeg, png, heic)
+  daily-image fav --list           list favorites
+
+HISTORY
+  daily-image history [N]          last N pictures (default 10)
+  daily-image repeats              pictures that were skipped or shown again
+  daily-image forget               clear the history (asks first, keeps a backup)
+
+SCHEDULED JOB
+  daily-image status               is the job running, and what's shown today
+  daily-image stop                 stop the automatic changes
+  daily-image start                start (or restart) the automatic changes
+  daily-image test                 dry run in a temp folder; your wallpaper isn't touched
+
+  daily-image help                 this help
+  daily-image docs                 open the full docs ($README)"
+}
+
+
+# ============================================================================
+#  pictures
+# ============================================================================
+cmd_next() { FORCE=1 "$JOB"; report $?; }
+
+cmd_show() {
+  case "${1:-}" in
+    morning|afternoon|evening) SLOT=$1 "$JOB"; report $? ;;
+    *) die "Which one? daily-image show morning | afternoon | evening" ;;
+  esac
+}
+
+cmd_open() { open "$DIR"; }
+
+# report EXIT_CODE -> one line about what the job just did
+report() {
+  if (( $1 == 0 )); then print "Wallpaper: $(current_name)"
+  else print -u2 "Nothing set (network problem?). The next scheduled run will try again."; return 1; fi
+}
+
+# current_name -> name of the picture showing now (from history)
+current_name() {
+  $JQ -r '[.items[] | select(.status | startswith("shown"))][-1]
+          | "\(.key | sub("^fav:"; "favorite: ") | sub("^wm:"; "Wikimedia #")) (\(.slot // "?"), \(.time[11:16]))"' \
+      "$HIST" 2>/dev/null || print "unknown"
+}
+
+
+# ============================================================================
+#  favorites
+# ============================================================================
+cmd_fav() {
+  mkdir -p "$FAV"
+  case "${1:-}" in
+    -l|--list) ls -1 "$FAV"; return 0 ;;
+    "") fav_add "$(fav_current)" ;;
+    *)  fav_add "$1" ;;
+  esac
+}
+
+# fav_current -> path of the picture showing now (the newest one the job downloaded)
+fav_current() {
+  local last=$($JQ -r '[.items[] | select(.status | startswith("shown"))][-1].source // ""' "$HIST" 2>/dev/null)
+  if [[ "$last" == favorite ]]; then
+    print -u2 "The current wallpaper is already a favorite. Favorites:"; ls -1 "$FAV" >&2; exit 0
+  fi
+  local files=("$DIR"/<->-<->_*.jpg(N.om))      # files are named YYYYMMDD-HHMM_Name.jpg, newest first
+  (( ${#files} )) || die "No daily picture found in $DIR"
+  print -r -- "${files[1]}"
+}
+
+# fav_add FILE -> copy it into Favorites/ without the date prefix
+fav_add() {
+  local src=$1
+  [[ -f "$src" ]] || die "Not a file: $src"
+  [[ "${src:e:l}" == (jpg|jpeg|png|heic) ]] || die "Only jpg, jpeg, png or heic files work"
+  local name=${${src:t}#<->-<->_}               # 20261201-0916_EmperorAntarctica.jpg -> EmperorAntarctica.jpg
+  if [[ -e "$FAV/$name" ]]; then print "Already in favorites: $name"; return 0; fi
+  cp -p -- "$src" "$FAV/$name" || die "Copy failed"
+  print "Added to favorites: $name"
+  print "Favorites now: $(ls -1 "$FAV" | wc -l | tr -d ' ') (they take turns, one per evening from 19:00)"
+}
+
+
+# ============================================================================
+#  history
+# ============================================================================
+cmd_history() {
+  local n=${1:-10}
+  [[ "$n" == <-> ]] || die "Usage: daily-image history [N]"
+  print_table "$($JQ -r --argjson n "$n" '.items[-$n:][] | [(.time[0:16] | sub("T"; " ")),
+      (.slot // "-"), .source, .status, .key] | @tsv' "$HIST")"
+}
+
+cmd_repeats() {
+  local rows=$($JQ -r '.items[] | select(.status != "shown" and .status != "shown-favorite")
+      | [(.time[0:16] | sub("T"; " ")), (.slot // "-"), .source, .status, .key] | @tsv' "$HIST")
+  [[ -n "$rows" ]] && print_table "$rows" || print "No repeats."
+}
+
+# print_table TSV_ROWS -> aligned columns with a header
+print_table() {
+  { print "TIME\tSLOT\tSOURCE\tSTATUS\tPICTURE"; print -r -- "$1"; } | column -t -s $'\t'
+}
+
+cmd_forget() {
+  print -n "Forget all $($JQ '.items | length' "$HIST") remembered pictures? Old ones may be shown again. [y/N] "
+  read -q || { print "\nCancelled."; return 0; }
+  print
+  local backup="$HIST.backup-$(date +%Y%m%d-%H%M%S)"
+  cp -p "$HIST" "$backup"
+  print -r -- '{"version":1,"items":[]}' > "$HIST"
+  print "History cleared. Backup: $backup"
+}
+
+
+# ============================================================================
+#  scheduled job
+# ============================================================================
+cmd_status() {
+  local info
+  if info=$(launchctl print "$LABEL" 2>/dev/null); then
+    print "Job:        running ($(print -r -- "$info" | awk -F' = ' '/last exit code/ {print "last exit " $2; exit}'))"
+  else
+    print "Job:        STOPPED (start it with: daily-image start)"
+  fi
+  print "Wallpaper:  $(current_name)"
+  print "Today:"
+  local today=$(date +%Y-%m-%d) slot line
+  for slot in morning afternoon evening; do
+    line=$($JQ -r --arg d "$today" --arg s "$slot" '[.items[] | select(.slot == $s and (.time | startswith($d))
+            and (.status | startswith("shown")))][-1] // empty | "\(.time[11:16])  \(.key)"' "$HIST" 2>/dev/null)
+    printf '  %-10s %s\n' "$slot" "${line:-not yet}"
+  done
+  print "Favorites:  $(ls -1 "$FAV" 2>/dev/null | wc -l | tr -d ' ')"
+}
+
+cmd_stop() {
+  launchctl bootout "$LABEL" 2>/dev/null && print "Stopped. The wallpaper won't change until: daily-image start" \
+    || print "Already stopped."
+}
+
+cmd_start() {
+  launchctl bootout "$LABEL" 2>/dev/null
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" || die "Could not start the job"
+  print "Started. Runs at 09:00, 13:00, 19:00 and at login (it also runs once now, and does nothing if no slot is due)."
+}
+
+cmd_test() {
+  local t=$(mktemp -d "${TMPDIR:-/tmp}/daily-image-test.XXXXXX")
+  print "Dry run in $t (your wallpaper and history aren't touched)..."
+  DAILY_DIR=$t NOWALL=1 FORCE=1 "$JOB"
+  local rc=$?
+  ls -1 "$t"
+  (( rc == 0 )) && print "OK: a picture was downloaded and checked." || print -u2 "FAILED (exit $rc)"
+  rm -rf "$t"
+  return $rc
+}
+
+cmd_docs() { open -e "$README"; }
+
+
+# ============================================================================
+#  main
+# ============================================================================
+die() { print -u2 -- "$*"; exit 1; }
+
+cmd=${1:-help}; (( $# )) && shift
+case "$cmd" in
+  help|-h|--help) cmd_help ;;
+  next)     cmd_next ;;
+  show)     cmd_show "$@" ;;
+  open)     cmd_open ;;
+  fav)      cmd_fav "$@" ;;
+  history)  cmd_history "$@" ;;
+  repeats)  cmd_repeats ;;
+  forget)   cmd_forget ;;
+  status)   cmd_status ;;
+  stop)     cmd_stop ;;
+  start)    cmd_start ;;
+  test)     cmd_test ;;
+  docs)     cmd_docs ;;
+  *) print -u2 "Unknown command: $cmd"; print -u2 "Run: daily-image help"; exit 2 ;;
+esac
