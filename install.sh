@@ -24,7 +24,7 @@ print "Installed: $BIN/daily-image, daily-image.sh"
 # 2. launchd job (plutil sets the path, so any characters in it are escaped correctly)
 mkdir -p "${PLIST:h}"
 cp "$REPO/launchd/com.user.dailyimage.plist.template" "$PLIST.tmp"
-/usr/bin/plutil -replace ProgramArguments -json "[$(print -rn -- "$BIN/daily-image.sh" | /usr/bin/jq -Rs .)]" "$PLIST.tmp"
+/usr/bin/plutil -replace ProgramArguments -json "[$(print -rn -- "$BIN/daily-image.sh" | /usr/bin/jq -Rs .), \"--timer\"]" "$PLIST.tmp"
 /usr/bin/plutil -lint -s "$PLIST.tmp"
 mv "$PLIST.tmp" "$PLIST"
 print "Job:       $PLIST -> $BIN/daily-image.sh"

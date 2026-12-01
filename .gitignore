@@ -36,3 +36,6 @@ CLAUDE.local.md
 *~
 .vscode/
 .idea/
+
+# Run log, if a test ever writes it here
+*.log

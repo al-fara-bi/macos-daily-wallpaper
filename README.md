@@ -47,11 +47,36 @@ daily-image fav            # save the picture showing now to favorites
 | `daily-image history [N]` | Last N pictures as a table (default 10) |
 | `daily-image repeats` | Pictures that were skipped or shown again |
 | `daily-image forget` | Clear the history (asks first, keeps a backup) |
+| `daily-image log [DAYS]` | Every run of the job (default last 10 days) and runs per day |
 | `daily-image status` | Job state, current wallpaper, today's three slots |
 | `daily-image stop` | Stop the automatic changes |
 | `daily-image start` | Start or restart the automatic changes |
 | `daily-image test` | Dry run in a temp folder; your wallpaper and history aren't touched |
 | `daily-image docs` | Open this file on GitHub |
+
+## Run log
+
+Every run of the job adds one line to `~/Library/Logs/daily-image.log`, including runs that
+do nothing. Lines older than 10 days are removed. `daily-image log` shows it with a per-day summary:
+
+```
+DATE       START     END       TOOK     BY      SLOT       RESULT         DETAIL
+2026-12-02 09:00:04  09:00:07  3.1s     timer   morning    downloaded     Bing: SomeBeach
+2026-12-02 13:00:02  13:00:31  29s      timer   afternoon  downloaded     Wikimedia: Lake_Bled
+2026-12-02 19:00:01  19:00:01  0.1s     timer   evening    favorite       BrooklynBridgeAtNight.jpg
+2026-12-02 21:48:00  21:48:05  5.0s     manual  afternoon  downloaded     Wikimedia: Porto_Covo
+
+Runs per day:
+  2026-12-02   4 runs  (timer 3, manual 1)  downloaded 3, favorite 1
+```
+
+| Column | Meaning |
+|---|---|
+| `TOOK` | Run time: `0.4s`, `12s`, `2m 05s`, `1h 03m` |
+| `BY` | `timer` = launchd (09:00, 13:00, 19:00, login, wake; it passes `--timer`) · `manual` = a `daily-image` command |
+| `RESULT` | `downloaded` · `repeat` (shown again, nothing new found) · `favorite` · `nothing-due` · `outside-hours` · `no-favorites` · `failed` |
+
+Test runs (`DAILY_DIR=...`) log to `run.log` in their own folder instead.
 
 ## Favorites (evening)
 
@@ -74,6 +99,7 @@ daily-image/  (this repo)                      installed to
     launchd/com.user.dailyimage.plist.template
                                           ->   ~/Library/LaunchAgents/com.user.dailyimage.plist
     install.sh                                 does the copying (run it again after editing)
+~/Library/Logs/daily-image.log                 run log, last 10 days (see "Run log")
 ~/Pictures/DailyImages/
     YYYYMMDD-HHMM_Name.jpg                     downloaded pictures (newest 10 kept)
     Favorites/                                 your evening pictures (never deleted)

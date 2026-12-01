@@ -15,6 +15,8 @@ DOCS="https://github.com/al-fara-bi/macos-daily-wallpaper#readme"
 DIR="${DAILY_DIR:-$HOME/Pictures/DailyImages}"
 FAV="$DIR/Favorites"
 HIST="$DIR/history.json"
+LOG="${DAILY_LOG:-}"; [[ -z "$LOG" && -n "${DAILY_DIR:-}" ]] && LOG="${DIR:A}/run.log"
+LOG="${LOG:-$HOME/Library/Logs/daily-image.log}"      # written by daily-image.sh, one line per run
 PLIST="$HOME/Library/LaunchAgents/com.user.dailyimage.plist"
 LABEL="gui/$(id -u)/com.user.dailyimage"
 JQ=/usr/bin/jq
@@ -44,6 +46,9 @@ HISTORY
   daily-image history [N]          last N pictures (default 10)
   daily-image repeats              pictures that were skipped or shown again
   daily-image forget               clear the history (asks first, keeps a backup)
+
+RUN LOG (every run of the job, last 10 days)
+  daily-image log [DAYS]           each run: start, end, duration, timer/manual, result + runs per day
 
 SCHEDULED JOB
   daily-image status               is the job running, and what's shown today
@@ -141,6 +146,29 @@ print_table() {
   { print "TIME\tSLOT\tSOURCE\tSTATUS\tPICTURE"; print -r -- "$1"; } | column -t -s $'\t'
 }
 
+# ============================================================================
+#  run log
+# ============================================================================
+cmd_log() {
+  local days=${1:-10}
+  [[ "$days" == <-> ]] && (( days > 0 )) || die "Usage: daily-image log [DAYS]"
+  [[ -s "$LOG" ]] || { print "No runs logged yet ($LOG)."; return 0; }
+  local from=$(date -v-$(( days - 1 ))d +%Y-%m-%d)
+  printf '%-10s %-8s  %-8s  %-7s  %-6s  %-9s  %-13s  %s\n' DATE START END TOOK BY SLOT RESULT DETAIL
+  awk -v f="$from" '$1 >= f' "$LOG"
+  print "\nRuns per day:"
+  awk -v f="$from" '$1 >= f {
+      n[$1]++; by[$1, $5]++; c[$1, $7]++; if (!($7 in seen)) { seen[$7]; order[++k] = $7 }
+      if (!($1 in d)) { d[$1]; days[++m] = $1 } }
+    END {
+      for (i = 1; i <= m; i++) { x = days[i]; line = ""
+        for (j = 1; j <= k; j++) if (c[x, order[j]]) line = line (line ? ", " : "") order[j] " " c[x, order[j]]
+        printf "  %s  %2d run%s  (timer %d, manual %d)  %s\n", x, n[x], (n[x] == 1 ? " " : "s"), by[x, "timer"], by[x, "manual"], line
+        total += n[x] }
+      printf "Total: %d runs\n", total }' "$LOG"
+  print "Log file: $LOG"
+}
+
 cmd_forget() {
   print -n "Forget all $($JQ '.items | length' "$HIST") remembered pictures? Old ones may be shown again. [y/N] "
   read -q || { print "\nCancelled."; return 0; }
@@ -171,6 +199,8 @@ cmd_status() {
     printf '  %-10s %s\n' "$slot" "${line:-not yet}"
   done
   print "Favorites:  $(ls -1 "$FAV" 2>/dev/null | wc -l | tr -d ' ')"
+  local runs=$(awk -v d="$today" '$1 == d' "$LOG" 2>/dev/null | wc -l | tr -d ' ')
+  print "Runs today: $runs (see: daily-image log)"
 }
 
 cmd_stop() {
@@ -213,6 +243,7 @@ case "$cmd" in
   history)  cmd_history "$@" ;;
   repeats)  cmd_repeats ;;
   forget)   cmd_forget ;;
+  log)      cmd_log "$@" ;;
   status)   cmd_status ;;
   stop)     cmd_stop ;;
   start)    cmd_start ;;

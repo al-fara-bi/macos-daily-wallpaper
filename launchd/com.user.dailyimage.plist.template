@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.user.dailyimage</string>
-  <key>ProgramArguments</key><array><string>__JOB__</string></array>
+  <key>ProgramArguments</key><array><string>__JOB__</string><string>--timer</string></array>
   <!-- Morning (Bing), afternoon (Wikimedia) and evening (favorite) slots. If the Mac is asleep at these times, launchd runs the job on wake. -->
   <key>StartCalendarInterval</key><array>
     <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>

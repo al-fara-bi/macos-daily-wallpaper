@@ -21,6 +21,38 @@ UA="DailyImages/1.0 (personal wallpaper script)"
 JQ=/usr/bin/jq     # built into macOS 15+
 mkdir -p "$DIR"; chmod 700 "$DIR"; DIR=${DIR:A}   # :A = real path (the sandbox needs it; /var -> /private/var)
 
+# ---------- run log ----------
+# One line per run: start, end, duration, who started it, slot, result. Keeps the last $LOG_DAYS days.
+# Written on every exit by the EXIT trap below, so runs that do nothing are logged too.
+zmodload zsh/datetime
+LOG="${DAILY_LOG:-}"; [[ -z "$LOG" && -n "${DAILY_DIR:-}" ]] && LOG="$DIR/run.log"   # tests log in their own folder
+LOG="${LOG:-$HOME/Library/Logs/daily-image.log}"
+LOG_DAYS=10
+RUN_START=$EPOCHREALTIME
+RESULT=failed DETAIL="stopped unexpectedly"      # every exit point below overwrites these
+if [[ "${1:-}" == --timer ]]; then TRIGGER=timer   # launchd passes --timer (09/13/19:00, login, wake)
+else TRIGGER=manual; fi
+
+# human_duration SECONDS -> 0.4s, 12s, 2m 05s, 1h 03m
+human_duration() {
+  local -i t=$1
+  if (( $1 < 10 )); then printf '%.1fs' $1
+  elif (( t < 60 )); then printf '%ds' $t
+  elif (( t < 3600 )); then printf '%dm %02ds' $(( t / 60 )) $(( t % 60 ))
+  else printf '%dh %02dm' $(( t / 3600 )) $(( t % 3600 / 60 )); fi
+}
+
+log_run() {
+  local end=$EPOCHREALTIME cutoff=$(date -v-${LOG_DAYS}d +%Y-%m-%d) line
+  line=$(printf '%s  %s  %-7s  %-6s  %-9s  %-13s  %s' \
+    "$(strftime '%Y-%m-%d %H:%M:%S' ${RUN_START%.*})" "$(strftime '%H:%M:%S' ${end%.*})" \
+    "$(human_duration $(( end - RUN_START )))" "$TRIGGER" "${SLOT_NOW:--}" "$RESULT" "$DETAIL")
+  mkdir -p "${LOG:h}"
+  { [[ -f "$LOG" ]] && awk -v c="$cutoff" '$1 >= c' "$LOG"; print -r -- "$line"; } > "$LOG.tmp" \
+    && mv "$LOG.tmp" "$LOG" && chmod 600 "$LOG"
+}
+trap log_run EXIT
+
 CURL=(curl -fsS --proto '=https' --proto-redir '=https' -A "$UA" --retry 2 --retry-delay 5)   # no -L: never follows redirects
 PART="$DIR/.download.part"     # file being downloaded
 WORK="$DIR/.work"              # the only folder the sandbox may touch (fresh per image)
@@ -158,6 +190,8 @@ install() {
   local file="$DIR/$(date +%Y%m%d-%H%M)_${name}.jpg"
   rm -f -- "$DIR"/<->-<->_"$name".jpg(N.)   # older copy of the same image (when showing a repeat)
   mv "$1" "$file"; mark "$2" "$4" "$5" "$6"; setwall "$file"
+  RESULT=$([[ "$6" == shown ]] && print downloaded || print repeat)
+  DETAIL="$([[ "$5" == bing ]] && print Bing || print Wikimedia): $3"
   rm -f "$PART" "$REPEAT"; cleanup; exit 0
 }
 
@@ -223,7 +257,7 @@ run_slot() {
   case "$SLOT_NOW" in
     morning) ORDER=(bing wiki) ;;   # try 1: Bing photo of the day, try 2: Wikimedia
     afternoon) ORDER=(wiki wiki) ;; # both tries: random Wikimedia
-    *) print -u2 "unknown SLOT: $SLOT_NOW (use morning, afternoon or evening)"; exit 2 ;;
+    *) print -u2 "unknown SLOT: $SLOT_NOW (use morning, afternoon or evening)"; DETAIL="unknown slot"; exit 2 ;;
   esac
   TRIED=(); BING=(); BGOT=(); MI=0
   rm -f "$PART" "$REPEAT"
@@ -253,29 +287,31 @@ show_favorite() {
   (( ${#f} )) || return 1
   local pick=${f[$(( $(date +%j) % ${#f} + 1 ))]}
   mark "fav:${pick:t}" "md5:$(/sbin/md5 -q "$pick")" favorite shown-favorite
-  setwall "$pick"; exit 0
+  setwall "$pick"; RESULT=favorite DETAIL=${pick:t}; exit 0
 }
 
 # ---------- main ----------
 # Started at 09:00, 13:00, 19:00 and at login (missed times run on wake). Decide, do it once, exit. No waiting.
 now=$(date +%H:%M)
-if [[ -z "${SLOT:-}${FORCE:-}" ]] && [[ "$now" < "$MORNING" || ! "$now" < "$END" ]]; then exit 0; fi  # outside window
+if [[ -z "${SLOT:-}${FORCE:-}" ]] && [[ "$now" < "$MORNING" || ! "$now" < "$END" ]]; then RESULT=outside-hours DETAIL="only runs 09:00-21:00"; exit 0; fi
 
 st=$(state) || { init_history; st=$(state); }      # missing/unreadable file -> create or repair
 read -r md ad ed <<< "$st"; md=${md:-0} ad=${ad:-0} ed=${ed:-0}
 
 if [[ -n "${SLOT:-}" ]]; then SLOT_NOW=$SLOT                            # manual: chosen slot
 elif [[ -z "${FORCE:-}" && ! "$now" < "$EVENING" ]]; then               # 19:00-21:00: only the favorite
-  (( ed )) && exit 0; SLOT_NOW=evening
+  (( ed )) && { RESULT=nothing-due DETAIL="favorite already shown today"; exit 0; }; SLOT_NOW=evening
 elif (( ! md )); then SLOT_NOW=morning                                  # no morning image yet today
 elif (( ! ad )) && [[ -n "${FORCE:-}" || ! "$now" < "$AFTERNOON" ]]; then SLOT_NOW=afternoon
 elif (( ! ed )) && [[ -n "${FORCE:-}" ]]; then SLOT_NOW=evening
-else exit 0; fi                                                         # nothing due
+else RESULT=nothing-due DETAIL="everything due today is done"; exit 0; fi
 
 if [[ "$SLOT_NOW" == evening ]]; then
   show_favorite                # exits 0 when set
+  RESULT=no-favorites DETAIL="Favorites/ is empty, wallpaper kept"
   exit 0                       # Favorites/ empty: keep the current wallpaper, never download in the evening
 fi
 load_history
 run_slot                       # exits 0 when an image is set
+RESULT=failed DETAIL="nothing could be downloaded (network?)"
 cleanup; exit 1                # network problem: nothing set, the next start (13:00 / 19:00 / login / wake) catches up
