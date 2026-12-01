@@ -1,6 +1,6 @@
 #!/bin/zsh
 # install.sh: install daily-image on this Mac from this repo. Run it again after changing the code.
-#   1. copies the command, the job and the docs into ~/.local/bin
+#   1. copies the command and the job into ~/.local/bin
 #   2. writes the launchd job (~/Library/LaunchAgents/com.user.dailyimage.plist)
 #   3. (re)starts the job
 # The repo is only for coding. Nothing runs from here, and pictures/history stay in ~/Pictures/DailyImages.
@@ -18,8 +18,8 @@ for f in daily-image daily-image.sh; do
   [[ -L "$BIN/$f" ]] && rm -f "$BIN/$f"            # replace an old symlink with a real file
   install -m 700 "$REPO/bin/$f" "$BIN/$f"
 done
-install -m 644 "$REPO/README.md" "$BIN/daily-image.md"
-print "Installed: $BIN/daily-image, daily-image.sh, daily-image.md"
+rm -f "$BIN/daily-image.md"                         # docs used to be copied here; now `daily-image docs` opens GitHub
+print "Installed: $BIN/daily-image, daily-image.sh"
 
 # 2. launchd job (plutil sets the path, so any characters in it are escaped correctly)
 mkdir -p "${PLIST:h}"

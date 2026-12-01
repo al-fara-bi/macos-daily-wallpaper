@@ -5,13 +5,13 @@
 # Installed files (install.sh copies them from the repo):
 #   this command ............ ~/.local/bin/daily-image
 #   the scheduled job ....... ~/.local/bin/daily-image.sh   (started by launchd)
-#   docs .................... ~/.local/bin/daily-image.md   (the repo's README.md)
+#   docs .................... https://github.com/al-fara-bi/macos-daily-wallpaper#readme
 #   pictures + history ...... ~/Pictures/DailyImages/
 set -u
 
 HERE=${0:A:h}                   # the folder this command is in (~/.local/bin, or bin/ in the repo)
 JOB="$HERE/daily-image.sh"
-README="$HERE/daily-image.md"; [[ -f "$README" ]] || README="$HERE/../README.md"
+DOCS="https://github.com/al-fara-bi/macos-daily-wallpaper#readme"
 DIR="${DAILY_DIR:-$HOME/Pictures/DailyImages}"
 FAV="$DIR/Favorites"
 HIST="$DIR/history.json"
@@ -52,7 +52,7 @@ SCHEDULED JOB
   daily-image test                 dry run in a temp folder; your wallpaper isn't touched
 
   daily-image help                 this help
-  daily-image docs                 open the full docs ($README)"
+  daily-image docs                 open the full docs on GitHub"
 }
 
 
@@ -195,7 +195,7 @@ cmd_test() {
   return $rc
 }
 
-cmd_docs() { open -e "$README"; }
+cmd_docs() { open "$DOCS"; }
 
 
 # ============================================================================

@@ -6,7 +6,7 @@
 # History: last 300 images (name + content hash) in history.json. If every try is a repeat, the last one is
 # shown anyway. Started by launchd at 09:00, 13:00, 19:00 and at login (missed times run on wake).
 # This is the scheduled job, started by launchd. To use it by hand, run the `daily-image` command
-# (`daily-image help`). Full docs: ~/.local/bin/daily-image.md
+# (`daily-image help`). Full docs: `daily-image docs`
 set -u
 DIR="${DAILY_DIR:-$HOME/Pictures/DailyImages}"
 FAV="$DIR/Favorites"       # evening pictures (yours; never downloaded or deleted by the script)

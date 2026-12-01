@@ -20,7 +20,7 @@ git clone https://github.com/al-fara-bi/macos-daily-wallpaper.git daily-image
 cd daily-image && ./install.sh
 ```
 
-`install.sh` copies the command, job and docs into `~/.local/bin`, writes the launchd job and
+`install.sh` copies the command and job into `~/.local/bin`, writes the launchd job and
 starts it. Nothing runs from the repo, so you can move or delete the clone afterwards. Make sure
 `~/.local/bin` is on your `PATH`. After editing the code, run `./install.sh` again.
 To uninstall: `daily-image stop`, then delete `~/Library/LaunchAgents/com.user.dailyimage.plist`
@@ -51,7 +51,7 @@ daily-image fav            # save the picture showing now to favorites
 | `daily-image stop` | Stop the automatic changes |
 | `daily-image start` | Start or restart the automatic changes |
 | `daily-image test` | Dry run in a temp folder; your wallpaper and history aren't touched |
-| `daily-image docs` | Open this file |
+| `daily-image docs` | Open this file on GitHub |
 
 ## Favorites (evening)
 
@@ -70,7 +70,7 @@ The repo is only for the code. `install.sh` copies it to where it runs:
 daily-image/  (this repo)                      installed to
     bin/daily-image                       ->   ~/.local/bin/daily-image      the command you type
     bin/daily-image.sh                    ->   ~/.local/bin/daily-image.sh   the scheduled job
-    README.md                             ->   ~/.local/bin/daily-image.md   this doc
+    README.md                                  this doc (`daily-image docs` opens it on GitHub)
     launchd/com.user.dailyimage.plist.template
                                           ->   ~/Library/LaunchAgents/com.user.dailyimage.plist
     install.sh                                 does the copying (run it again after editing)
