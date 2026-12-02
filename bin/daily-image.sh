@@ -79,6 +79,9 @@ typeset -A BGOT                # Bing names already in BING
 typeset -a BING                # Bing candidates, "KEY URL", newest first (filled lazily)
 MI=0                           # how many Bing markets loaded so far
 C_KEY= C_URL= C_NAME= C_SRC=   # current candidate
+CAP1= CAP2=                    # caption for the current candidate: name / "place · © credit"
+typeset -A BINFO               # Bing name -> its "copyright" text (subject, place, country (© credit))
+SCREEN=1.6                     # screen width/height, so the caption lands in the part "Fill Screen" shows
 SLOT_NOW=
 
 # delete all but the newest $KEEP images. Only files this script names (DIGITS-DIGITS_Name.jpg) are touched;
@@ -167,6 +170,10 @@ sanitize() {
   check_bmp "$bmp" $w $h || return 1                                                        # 4. strict check of raw pixels
   boxed /usr/bin/sips -s format jpeg -s formatOptions 90 "$bmp" --out "$out" >/dev/null 2>&1 || return 1   # 5. fresh JPEG
   [[ "$(head -c 3 "$out" | xxd -p)" == ffd8ff ]] || return 1
+  if [[ -n "$CAP1" ]]; then                                                                 # 6. caption (boxed), on our own JPEG
+    boxed /usr/bin/osascript -l JavaScript -e "$CAPTION_JS" "$out" "$WORK/cap.jpg" "$SCREEN" "$CAP1" "$CAP2" >/dev/null 2>&1 \
+      && [[ "$(head -c 3 "$WORK/cap.jpg" 2>/dev/null | xxd -p)" == ffd8ff ]] && mv "$WORK/cap.jpg" "$out"   # failed: keep it without text
+  fi
   mv "$out" "$PART"; rm -rf "$WORK"
 }
 
@@ -195,6 +202,93 @@ install() {
   rm -f "$PART" "$REPEAT"; cleanup; exit 0
 }
 
+# ---------- caption ----------
+# Text from Bing/Wikimedia is untrusted: control characters removed, spaces collapsed, cut to MAX characters.
+# Every caption part is optional: a missing or empty part is just left out, and no caption at all is fine too.
+clean_text() {   # clean_text TEXT [MAX=80]
+  local t=${1//[[:cntrl:]]/ } max=${2:-80}; t=${(j: :)${=t}}
+  (( ${#t} > max )) && t="${t[1,max-1]}…"
+  print -r -- "$t"
+}
+# join_dot A B -> "A  ·  B" (skips empty parts)
+join_dot() { local a=("${(@)argv:#}"); print -r -- "${(pj:  ·  :)a}"; }
+
+# bing_caption KEY -> CAP1/CAP2 from "Subject, Place, Country (© Credit)"
+bing_caption() {
+  local c=$(clean_text "${BINFO[$1]:-}" 400) main credit= place=
+  main=${c%% \(©*}
+  [[ "$c" == *"(©"* ]] && { credit=${c#*\(©}; credit=${${credit%\)*}## }; credit=${credit%%/*}; }   # photographer, no agency
+  CAP1=$(clean_text "${main%%, *}"); [[ "$main" == *", "* ]] && place=$(clean_text "${main#*, }")
+  credit=$(clean_text "${credit:+© $credit}" 60)
+  [[ -z "$CAP1" ]] && CAP1=$(print -r -- "$1" | sed 's/\([a-z]\)\([A-Z0-9]\)/\1 \2/g')   # EmperorAntarctica -> Emperor Antarctica
+  CAP2=$(join_dot "$place" "$credit")
+  return 0
+}
+
+# wiki_title NAME -> readable name: "Norderney, Nordsee am Oststrand -- 2016 -- 5167 (bw)" -> "Norderney, Nordsee am Oststrand"
+wiki_title() {
+  local t=$(clean_text "$1" 200)
+  t=${t%% -- *}                                    # photographers' "-- YEAR -- NUMBER" suffixes
+  t=$(print -r -- "$t" | sed -E 's/ \((bw|edit|crop(ped)?|HDR)\)$//; s/ (edit|HDR|panorama)$//; s/[ _-]+[0-9]{1,2}$//')
+  clean_text "${t:-$1}"
+}
+
+# geocode LAT LON -> "City, Region, Country" from OpenStreetMap (only the photo's coordinates are sent)
+geocode() {
+  [[ "$1" =~ '^-?[0-9]{1,3}(\.[0-9]+)?$' && "$2" =~ '^-?[0-9]{1,3}(\.[0-9]+)?$' ]] || return 0
+  "${CURL[@]}" --retry 0 --max-time 10 "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$1&lon=$2&zoom=10&accept-language=en" \
+    | jget '.address // empty | [(.city // .town // .village // .municipality // .county), .state, .country]
+            | map(select(type == "string" and . != ""))
+            | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end) | join(", ")'
+}
+
+# Draws the caption: bottom-left of the visible part, black or white text by WCAG contrast, soft glow.
+# Runs inside the sandbox: osascript CAPTION_JS IN OUT SCREEN_ASPECT LINE1 LINE2
+read -r -d '' CAPTION_JS <<'JSEOF'
+function run(a) {
+  ObjC.import("AppKit");
+  var rep = $.NSBitmapImageRep.imageRepWithData($.NSData.dataWithContentsOfFile(a[0]));
+  var W = rep.pixelsWide, H = rep.pixelsHigh, screen = parseFloat(a[2]) || 1.6;
+  var vx = 0, vy = 0, vw = W, vh = H;                       // part of the picture "Fill Screen" shows
+  if (W / H > screen) { vw = Math.round(H * screen); vx = Math.round((W - vw) / 2); }
+  else { vh = Math.round(W / screen); vy = Math.round((H - vh) / 2); }
+  var size1 = Math.round(vh * 0.024), size2 = Math.round(size1 * 0.72);
+  var left = vx + Math.round(vw * 0.025), bottom = vy + Math.round(vh * 0.045);
+  var f1 = $.NSFont.boldSystemFontOfSize(size1), f2 = $.NSFont.systemFontOfSize(size2);
+  function attrs(font, color, shadow) {
+    var k = [$.NSFontAttributeName, $.NSForegroundColorAttributeName], v = [font, color];
+    if (shadow) { k.push($.NSShadowAttributeName); v.push(shadow); }
+    return $.NSDictionary.dictionaryWithObjectsForKeys($(v), $(k));
+  }
+  var s1 = $(a[3] || ""), s2 = $(a[4] || "");
+  var w1 = s1.sizeWithAttributes(attrs(f1, $.NSColor.whiteColor)).width;
+  var w2 = s2.sizeWithAttributes(attrs(f2, $.NSColor.whiteColor)).width;
+  var boxW = Math.min(Math.max(w1, w2) + size1, vw * 0.9), boxH = size1 * 1.8 + (a[4] ? size2 * 1.4 : 0);
+  function lin(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  var sum = 0, n = 0;                                        // brightness under the text (colorAtXY: y=0 is the top row)
+  for (var i = 0; i < 24; i++) for (var j = 0; j < 8; j++) {
+    var x = Math.round(left + boxW * i / 23), y = Math.round(H - bottom - boxH * j / 7);
+    var c = rep.colorAtXY(Math.min(x, W - 1), Math.max(0, Math.min(y, H - 1)));
+    if (c.isNil()) continue;
+    c = c.colorUsingColorSpace($.NSColorSpace.sRGBColorSpace);
+    sum += 0.2126 * lin(c.redComponent) + 0.7152 * lin(c.greenComponent) + 0.0722 * lin(c.blueComponent); n++;
+  }
+  var L = n ? sum / n : 0, light = (L + 0.05) / 0.05 > 1.05 / (L + 0.05);   // WCAG: whichever contrasts more
+  var fg = light ? $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.08, 0.08, 0.08, 0.92) : $.NSColor.colorWithSRGBRedGreenBlueAlpha(1, 1, 1, 0.95);
+  var sh = $.NSShadow.alloc.init;
+  sh.shadowColor = light ? $.NSColor.colorWithWhiteAlpha(1, 0.7) : $.NSColor.colorWithWhiteAlpha(0, 0.75);
+  sh.shadowBlurRadius = size1 * 0.45; sh.shadowOffset = { width: 0, height: 0 };
+  var ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+  $.NSGraphicsContext.saveGraphicsState; $.NSGraphicsContext.setCurrentContext(ctx);
+  var y = bottom;
+  if (a[4]) { s2.drawAtPointWithAttributes({ x: left, y: y }, attrs(f2, fg, sh)); y += size2 * 1.4; }
+  s1.drawAtPointWithAttributes({ x: left, y: y }, attrs(f1, fg, sh));
+  ctx.flushGraphics; $.NSGraphicsContext.restoreGraphicsState;
+  var props = $.NSDictionary.dictionaryWithObjectForKey($(0.9), $.NSImageCompressionFactor);
+  return rep.representationUsingTypeProperties($.NSBitmapImageFileTypeJPEG, props).writeToFileAtomically(a[1], true) ? "ok" : "fail";
+}
+JSEOF
+
 # ---------- sources ----------
 # JSON fields from downloaded text (parsed inside the sandbox): jget 'jq filter' [jq args] <<< "$JSON"
 jget() { local f=$1; shift; boxed $JQ -r "$@" "$f" 2>/dev/null; }
@@ -203,13 +297,15 @@ jget() { local f=$1; shift; boxed $JQ -r "$@" "$f" 2>/dev/null; }
 bing_more() {
   (( MI < ${#MARKETS} )) || return 1
   MI=$(( MI + 1 ))
-  local BASE NAME
-  for BASE in ${(f)"$("${CURL[@]}" --max-time 30 "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=${MARKETS[$MI]}" \
-                   | jget '.images[]?.urlbase // empty')"}; do
+  local BASE NAME ROW
+  for ROW in ${(f)"$("${CURL[@]}" --max-time 30 "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=${MARKETS[$MI]}" \
+                   | jget '.images[]? | select(.urlbase | type == "string")
+                           | "\(.urlbase)\t\(.copyright // "" | tostring | gsub("[\t\n\r]"; " "))"')"}; do
+    BASE=${ROW%%$'\t'*}
     [[ "$BASE" =~ '^/th\?id=OHR\.[A-Za-z0-9_.-]+$' ]] || continue     # only plain Bing image ids
     NAME=${BASE##*OHR.}; NAME=${NAME%%_*}; NAME=${NAME//[^A-Za-z0-9]/}
     [[ -z "$NAME" || -n "${BGOT[$NAME]:-}" ]] && continue
-    BGOT[$NAME]=1; BING+=("$NAME https://www.bing.com${BASE}_UHD.jpg")
+    BGOT[$NAME]=1; BING+=("$NAME https://www.bing.com${BASE}_UHD.jpg"); BINFO[$NAME]=${ROW#*$'\t'}
   done
   return 0
 }
@@ -222,7 +318,7 @@ pick_bing() {
       e=${BING[$i]}; i=$(( i + 1 )); k=${e%% *}
       [[ -n "${TRIED[$k]:-}" ]] && continue
       seen "$k" && continue
-      C_KEY=$k C_NAME=$k C_URL=${e#* } C_SRC=bing; return 0
+      C_KEY=$k C_NAME=$k C_URL=${e#* } C_SRC=bing; bing_caption "$k"; return 0
     done
     bing_more || return 1
   done
@@ -230,7 +326,7 @@ pick_bing() {
 
 # pick_wiki -> random Wikimedia featured picture not in history and not tried
 pick_wiki() {
-  local API="https://commons.wikimedia.org/w/api.php" CATS c JSON TITLE URL n EXCL
+  local API="https://commons.wikimedia.org/w/api.php" CATS c JSON TITLE URL n EXCL INFO
   CATS=(landscapes cityscapes mountains Earth_from_space skylines waterfalls lakes beaches forests)
   EXCL=$(print -l -- ${(k)SEENSET} ${(k)TRIED} | $JQ -R -s 'split("\n") | map(select(startswith("wm:")))')
   for n in 1 2 3; do
@@ -243,10 +339,23 @@ pick_wiki() {
     [[ "$TITLE" =~ $'^[0-9]+\t[^\n]+$' ]] || continue
     C_KEY="wm:${TITLE%%$'\t'*}"; TITLE=${TITLE#*$'\t'}
     JSON=$("${CURL[@]}" --max-time 30 -G "$API" --data-urlencode "titles=$TITLE" \
-           -d action=query -d prop=imageinfo -d iiprop=url -d iiurlwidth=3840 -d format=json) || continue
-    URL=$(print -r -- "$JSON" | jget '.query.pages[]?.imageinfo[0] | .thumburl // .url // empty')
+           -d action=query -d 'prop=imageinfo|coordinates' -d 'iiprop=url|extmetadata' -d iiurlwidth=3840 \
+           -d 'iiextmetadatafilter=ObjectName|Artist|LicenseShortName' -d format=json) || continue
+    URL=$(print -r -- "$JSON" | jget '[.query.pages[]?.imageinfo[0]? | .thumburl // .url // empty][0] // empty')
     [[ "$URL" == https://upload.wikimedia.org/* || "$URL" == https://thumb.wikimedia.org/* ]] || continue
-    C_NAME=${TITLE#File:}; C_NAME=${C_NAME%.*}; C_URL=$URL C_SRC=wiki; return 0
+    C_NAME=${TITLE#File:}; C_NAME=${C_NAME%.*}; C_URL=$URL C_SRC=wiki
+    # caption info, optional: url, lat, lon, name, artist, license (HTML tags and entities removed)
+    INFO=$(print -r -- "$JSON" | jget '.query.pages[]? | (.imageinfo[0] // {}) as $i | ($i.extmetadata // {}) as $m
+      | def txt: tostring | gsub("<[^>]*>"; "") | gsub("&amp;"; "&") | gsub("&quot;"; "\"") | gsub("&#0?39;"; "'"'"'")
+                 | gsub("[\t\n\r]"; " ");
+      [($i.thumburl // $i.url // ""), (.coordinates[0].lat // ""), (.coordinates[0].lon // ""),
+       ($m.ObjectName.value // "" | txt), ($m.Artist.value // "" | txt), ($m.LicenseShortName.value // "" | txt)]
+      | map(tostring) | join("\t")' | head -1)
+    local f=("${(@ps:\t:)INFO}")
+    CAP1=$(wiki_title "${f[4]:-$C_NAME}")
+    CAP2=$(join_dot "$(clean_text "$(geocode "${f[2]:-}" "${f[3]:-}")")" \
+                    "$(clean_text "${f[5]:+© ${f[5]}${f[6]:+, ${f[6]}}}" 60)")
+    return 0
   done
   return 1
 }
@@ -274,7 +383,8 @@ run_slot() {
   # All tries gave repeats -> show the last one anyway
   [[ -f "$REPEAT" ]] && install "$REPEAT" "$R_KEY" "$R_NAME" "$R_HASH" "$R_SRC" shown-again
   # Morning with nothing new anywhere -> show Bing's newest image anyway
-  if [[ "$SLOT_NOW" == morning ]] && { (( ${#BING} )) || bing_more; } && (( ${#BING} )) && download "${BING[1]#* }"; then
+  if [[ "$SLOT_NOW" == morning ]] && { (( ${#BING} )) || bing_more; } && (( ${#BING} )) \
+     && bing_caption "${BING[1]%% *}" && download "${BING[1]#* }"; then
     install "$PART" "${BING[1]%% *}" "${BING[1]%% *}" "$DL_HASH" bing shown-again
   fi
   rm -f "$PART"; return 1
@@ -311,6 +421,9 @@ if [[ "$SLOT_NOW" == evening ]]; then
   RESULT=no-favorites DETAIL="Favorites/ is empty, wallpaper kept"
   exit 0                       # Favorites/ empty: keep the current wallpaper, never download in the evening
 fi
+SCREEN=$(/usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); var f = $.NSScreen.mainScreen.frame;
+          (f.size.width / f.size.height).toFixed(4)' 2>/dev/null)
+[[ "$SCREEN" =~ '^[0-9]+\.[0-9]+$' ]] || SCREEN=1.6
 load_history
 run_slot                       # exits 0 when an image is set
 RESULT=failed DETAIL="nothing could be downloaded (network?)"

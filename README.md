@@ -146,6 +146,31 @@ Examples:
 
 It uses only built-in macOS tools: curl, jq, sips, sandbox-exec, osascript and md5.
 
+## Caption
+
+Each downloaded picture gets a caption in the bottom-left corner:
+
+```
+Emperor penguins                                        name (bold)
+Queen Maud Land, Antarctica  ·  © Stefan Christmann     place  ·  photographer
+```
+
+| Part | Bing | Wikimedia |
+|---|---|---|
+| Name | subject from the photo's description | the file's title, without catalog numbers like `-- 2016 -- 5167` |
+| Place | place and country from the description | the photo's GPS turned into "city, region, country" by [OpenStreetMap](https://nominatim.openstreetmap.org) (only the photo's coordinates are sent, one request per picture) |
+| Credit | photographer (agency left out) | author and license, e.g. `© Martin St-Amant, CC BY 3.0` |
+
+- **Readable on any picture:** it measures the brightness under the text and picks black or white,
+  whichever has the higher WCAG contrast, with a soft glow in the opposite colour.
+- **Never cut off:** macOS crops the picture to fill the screen, so the caption goes in the bottom-left
+  of the part your screen actually shows (also on wide panoramas).
+- **Every part is optional:** a missing place, credit or name is just left out. With no second line
+  only the name is shown, with no name there's no caption, and if drawing the caption fails the
+  picture is set without one. A caption problem never stops the picture.
+- Favorites are copies of these files, so `daily-image fav` keeps the caption. Pictures added by hand
+  (`daily-image fav FILE`) are copied as they are.
+
 ## Security: what if Bing or Wikimedia is hacked?
 
 Assume a source is compromised and sends a file built to attack the computer instead of a photo.
@@ -171,7 +196,11 @@ The downloaded bytes **never reach the wallpaper system or any normal program**:
    metadata, comments and hidden data from the download are gone. Only this clean file is
    saved and set as the wallpaper.
 
-Anything that fails a step is thrown away, and the next try runs.
+7. **Caption:** drawn on that fresh JPEG by a small built-in script (`osascript`, JavaScript), also
+   inside the sandbox. Caption text from Bing/Wikimedia/OpenStreetMap is cleaned first: control
+   characters removed, max 80 characters per part. If the caption step fails, the picture is kept without it.
+
+Anything that fails steps 1–6 is thrown away, and the next try runs.
 
 Remaining trust: `curl` (TLS/HTTP) and the shell itself talk to the network outside the sandbox.
 These are the most hardened parts and only handle bytes, not images.
