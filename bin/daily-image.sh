@@ -33,13 +33,13 @@ RESULT=failed DETAIL="stopped unexpectedly"      # every exit point below overwr
 if [[ "${1:-}" == --timer ]]; then TRIGGER=timer   # launchd passes --timer (09/13/19:00, login, wake)
 else TRIGGER=manual; fi
 
-# human_duration SECONDS -> 0.4s, 12s, 2m 05s, 1h 03m
+# human_duration SECONDS -> 0.4s, 12s, 2m05s, 1h03m (one word, so the log columns stay aligned)
 human_duration() {
   local -i t=$1
   if (( $1 < 10 )); then printf '%.1fs' $1
   elif (( t < 60 )); then printf '%ds' $t
-  elif (( t < 3600 )); then printf '%dm %02ds' $(( t / 60 )) $(( t % 60 ))
-  else printf '%dh %02dm' $(( t / 3600 )) $(( t % 3600 / 60 )); fi
+  elif (( t < 3600 )); then printf '%dm%02ds' $(( t / 60 )) $(( t % 60 ))
+  else printf '%dh%02dm' $(( t / 3600 )) $(( t % 3600 / 60 )); fi
 }
 
 log_run() {

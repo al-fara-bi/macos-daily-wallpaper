@@ -72,7 +72,7 @@ Runs per day:
 
 | Column | Meaning |
 |---|---|
-| `TOOK` | Run time: `0.4s`, `12s`, `2m 05s`, `1h 03m` |
+| `TOOK` | Run time: `0.4s`, `12s`, `2m05s`, `1h03m`. A run that spans sleep counts the sleep too. |
 | `BY` | `timer` = launchd (09:00, 13:00, 19:00, login, wake; it passes `--timer`) · `manual` = a `daily-image` command |
 | `RESULT` | `downloaded` · `repeat` (shown again, nothing new found) · `favorite` · `nothing-due` · `outside-hours` · `no-favorites` · `failed` |
 
