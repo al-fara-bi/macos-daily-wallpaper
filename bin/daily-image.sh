@@ -54,6 +54,9 @@ log_run() {
 trap log_run EXIT
 
 CURL=(curl -fsS --proto '=https' --proto-redir '=https' -A "$UA" --retry 2 --retry-delay 5)   # no -L: never follows redirects
+# A connection that died while the Mac slept just hangs: give up on it fast (no connect in 15s, or
+# under 1 KB/s for 20s) instead of waiting for --max-time, and let --retry start a fresh one.
+CURL+=(--connect-timeout 15 --speed-limit 1000 --speed-time 20)
 PART="$DIR/.download.part"     # file being downloaded
 WORK="$DIR/.work"              # the only folder the sandbox may touch (fresh per image)
 
@@ -89,7 +92,7 @@ SLOT_NOW=
 cleanup() { local f=("$DIR"/<->-<->_*.jpg(N.om)); (( ${#f} > KEEP )) && rm -f -- ${f[KEEP+1,-1]}; return 0; }
 
 # ---------- history.json ----------
-# Format: {"version":1,"items":[{"key":"SunsetPoint","hash":"md5:…","source":"bing","slot":"morning","status":"shown","time":"…"}]}
+# Format: {"version":1,"items":[{"key":"SunsetPoint","hash":"md5:…","source":"bing","slot":"morning","by":"timer","status":"shown","time":"…"}]}
 EMPTY_HIST='{"version":1,"items":[]}'
 VALID='.version == 1 and (.items | type == "array")
        and all(.items[]; type == "object" and (.key|type) == "string" and (.hash|type) == "string")'
@@ -114,10 +117,13 @@ init_history() {
   [[ -f "$HIST" ]] || print -r -- "$EMPTY_HIST" > "$HIST"
 }
 
-# state -> "MORNING_DONE AFTERNOON_DONE EVENING_DONE" (1/0) for today, in one read of history.json
+# state [all] -> "MORNING_DONE AFTERNOON_DONE EVENING_DONE" (1/0) for today, in one read of history.json.
+# Only pictures set by the timer count, so `daily-image show …` never makes the 09:00/13:00/19:00 run skip.
+# `state all` counts manual ones too (for `daily-image next`). Entries from before "by" existed count as timer.
 state() {
-  $JQ -er --arg d "$(date +%Y-%m-%d)" '
-    def shown_today(s): any(.items[]; .slot == s and (.time | startswith($d)) and (.status | startswith("shown")));
+  $JQ -er --arg d "$(date +%Y-%m-%d)" --arg all "${1:-}" '
+    def shown_today(s): any(.items[]; .slot == s and (.time | startswith($d)) and (.status | startswith("shown"))
+                                      and ($all == "all" or (.by // "timer") == "timer"));
     "\(if shown_today("morning") then 1 else 0 end) \(if shown_today("afternoon") then 1 else 0 end) \(if shown_today("evening") then 1 else 0 end)"' "$HIST" 2>/dev/null
 }
 
@@ -131,10 +137,10 @@ seen() { [[ -n "${SEENSET[$1]:-}" ]]; }
 
 # mark KEY HASH SOURCE STATUS -> add/replace entry (same key moves to newest), keep last $HISTORY, atomic write
 mark() {
-  $JQ --arg k "$1" --arg h "$2" --arg s "$3" --arg st "$4" --arg sl "$SLOT_NOW" \
+  $JQ --arg k "$1" --arg h "$2" --arg s "$3" --arg st "$4" --arg sl "$SLOT_NOW" --arg by "$TRIGGER" \
       --arg t "$(date +%Y-%m-%dT%H:%M:%S%z)" --argjson max $HISTORY \
      '.items |= (map(select($k == "" or .key != $k))
-                 + [{key: $k, hash: $h, source: $s, slot: $sl, status: $st, time: $t}] | .[-$max:])' \
+                 + [{key: $k, hash: $h, source: $s, slot: $sl, by: $by, status: $st, time: $t}] | .[-$max:])' \
      "$HIST" > "$HIST.tmp" && $JQ -e "$VALID" "$HIST.tmp" >/dev/null && mv "$HIST.tmp" "$HIST"
   rm -f "$HIST.tmp"
   SEENSET[$1]=1; SEENSET[$2]=1
@@ -405,7 +411,8 @@ show_favorite() {
 now=$(date +%H:%M)
 if [[ -z "${SLOT:-}${FORCE:-}" ]] && [[ "$now" < "$MORNING" || ! "$now" < "$END" ]]; then RESULT=outside-hours DETAIL="only runs 09:00-21:00"; exit 0; fi
 
-st=$(state) || { init_history; st=$(state); }      # missing/unreadable file -> create or repair
+ALL=${FORCE:+all}                                  # `next` skips slots done by hand too; the timer doesn't
+st=$(state $ALL) || { init_history; st=$(state $ALL); }   # missing/unreadable file -> create or repair
 read -r md ad ed <<< "$st"; md=${md:-0} ad=${ad:-0} ed=${ed:-0}
 
 if [[ -n "${SLOT:-}" ]]; then SLOT_NOW=$SLOT                            # manual: chosen slot
@@ -421,6 +428,9 @@ if [[ "$SLOT_NOW" == evening ]]; then
   RESULT=no-favorites DETAIL="Favorites/ is empty, wallpaper kept"
   exit 0                       # Favorites/ empty: keep the current wallpaper, never download in the evening
 fi
+# Keep the Mac awake until this run exits. At 09:00 the lid is often closed: launchd starts the job in a
+# short dark wake, and without this the Mac falls asleep mid-download and the run finishes ~25 min later.
+/usr/bin/caffeinate -i -w $$ &!
 SCREEN=$(/usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); var f = $.NSScreen.mainScreen.frame;
           (f.size.width / f.size.height).toFixed(4)' 2>/dev/null)
 [[ "$SCREEN" =~ '^[0-9]+\.[0-9]+$' ]] || SCREEN=1.6

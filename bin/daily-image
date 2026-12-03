@@ -195,7 +195,8 @@ cmd_status() {
   local today=$(date +%Y-%m-%d) slot line
   for slot in morning afternoon evening; do
     line=$($JQ -r --arg d "$today" --arg s "$slot" '[.items[] | select(.slot == $s and (.time | startswith($d))
-            and (.status | startswith("shown")))][-1] // empty | "\(.time[11:16])  \(.key)"' "$HIST" 2>/dev/null)
+            and (.status | startswith("shown")))][-1] // empty
+            | "\(.time[11:16])  \(.key)\(if .by == "manual" then "  (by hand, the timer still runs)" else "" end)"' "$HIST" 2>/dev/null)
     printf '  %-10s %s\n' "$slot" "${line:-not yet}"
   done
   print "Favorites:  $(ls -1 "$FAV" 2>/dev/null | wc -l | tr -d ' ')"

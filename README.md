@@ -124,6 +124,14 @@ Each run takes a few seconds and exits. It never waits or retries:
 5. Otherwise: exit.
 6. **Network error:** nothing is set, exit. The next start (13:00, 19:00, login or wake) catches up.
 
+"Set today" means set **by the timer**. Pictures you get by hand (`daily-image show …`) don't count,
+so the 09:00, 13:00 and 19:00 runs still change the wallpaper after them. `daily-image next` is the
+exception: it skips slots done either way, so running it again moves on to the next slot.
+
+While it downloads, the job holds `caffeinate -i`, so a Mac that woke briefly with the lid closed
+doesn't fall back asleep mid-download. A connection that stalls anyway (no connect in 15s, or under
+1 KB/s for 20s) is dropped and retried instead of waiting out the 3-minute limit.
+
 Examples:
 - **Lid opened at 10:30:** the missed 09:00 run starts on wake, and you get the Bing photo.
 - **Mac opened at 14:00:** you get the morning photo. The afternoon one is skipped that day, and the favorite comes at 19:00.
@@ -212,7 +220,7 @@ These are the most hardened parts and only handle bytes, not images.
   "version": 1,
   "items": [
     { "key": "SunsetPoint", "hash": "md5:5870…", "source": "bing", "slot": "morning",
-      "status": "shown", "time": "2026-11-26T09:00:04+0000" }
+      "by": "timer", "status": "shown", "time": "2026-11-26T09:00:04+0000" }
   ]
 }
 ```
@@ -223,6 +231,7 @@ These are the most hardened parts and only handle bytes, not images.
 | `hash` | `md5:` of the file content, which catches the same picture under a new name |
 | `source` | `bing`, `wiki` or `favorite` |
 | `slot` | `morning`, `afternoon` or `evening`. Older entries have none, and before 2026-12-02 `evening` meant Wikimedia. |
+| `by` | `timer` (launchd) or `manual` (a `daily-image` command). Only `timer` entries mark a slot as done for the timer. Older entries have none and count as `timer`. |
 | `status` | `shown-favorite` = evening favorite set · `shown` = new image set · `skipped-duplicate` = downloaded but already seen · `shown-again` = repeat shown because nothing new was found |
 | `time` | When it happened (local time) |
 
