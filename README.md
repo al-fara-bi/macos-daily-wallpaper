@@ -169,8 +169,14 @@ Queen Maud Land, Antarctica  ·  © Stefan Christmann     place  ·  photographe
 | Place | place and country from the description | the photo's GPS turned into "city, region, country" by [OpenStreetMap](https://nominatim.openstreetmap.org) (only the photo's coordinates are sent, one request per picture) |
 | Credit | photographer (agency left out) | author and license, e.g. `© Martin St-Amant, CC BY 3.0` |
 
-- **Readable on any picture:** it measures the brightness under the text and picks black or white,
-  whichever has the higher WCAG contrast, with a soft glow in the opposite colour.
+- **macOS lock-screen style:** always white text, like the clock and login text, on a soft frosted
+  patch: the picture just behind the text is blurred and darkened, with faded edges. The rest of the
+  picture is untouched.
+- **Readable on any picture:** it measures the brightest parts under the text and darkens the patch
+  only as much as needed for about 4:1 contrast. Dark pictures get a barely visible 8%, and snow or
+  white sky gets at most 55%.
+- **Clear of the login box:** long text wraps within 36% of the screen width, so it never runs under
+  the user name and password field in the middle of the lock screen.
 - **Never cut off:** macOS crops the picture to fill the screen, so the caption goes in the bottom-left
   of the part your screen actually shows (also on wide panoramas).
 - **Every part is optional:** a missing place, credit or name is just left out. With no second line

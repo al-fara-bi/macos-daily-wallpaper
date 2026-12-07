@@ -68,7 +68,7 @@ SANDBOX='(version 1)
 (deny default)
 (allow process-exec (literal (param "EXEC")))
 (allow file-read* (literal (param "EXEC")) (subpath "/System") (subpath "/usr/lib") (subpath "/private/var/db/dyld")
-                  (subpath "/Library/Apple") (literal "/dev/urandom") (literal "/dev/null") (literal "/"))
+                  (subpath "/Library/Apple") (subpath "/usr/share/icu") (literal "/dev/urandom") (literal "/dev/null") (literal "/"))
 (allow file-read-metadata)
 (allow file-read* file-write* (subpath (param "WORK")))
 (allow sysctl-read)'
@@ -248,7 +248,9 @@ geocode() {
             | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end) | join(", ")'
 }
 
-# Draws the caption: bottom-left of the visible part, wrapped to 36% of its width, black or white text by WCAG contrast, soft glow.
+# Draws the caption macOS lock-screen style: always white text on a soft frosted patch (the picture blurred and
+# darkened just behind the text, edges faded), bottom-left of the visible part, wrapped to 36% of its width.
+# The patch darkens only as much as the brightness under it needs; the rest of the picture is untouched.
 # Runs inside the sandbox: osascript CAPTION_JS IN OUT SCREEN_ASPECT LINE1 LINE2
 read -r -d '' CAPTION_JS <<'JSEOF'
 function run(a) {
@@ -261,8 +263,9 @@ function run(a) {
   var size1 = Math.round(vh * 0.024), size2 = Math.round(size1 * 0.72);
   var left = vx + Math.round(vw * 0.025), bottom = vy + Math.round(vh * 0.045);
   var f1 = $.NSFont.boldSystemFontOfSize(size1), f2 = $.NSFont.systemFontOfSize(size2);
+  var para = $.NSMutableParagraphStyle.alloc.init; para.lineBreakMode = $.NSLineBreakByWordWrapping;   // never split a word
   function attrs(font, color, shadow) {
-    var k = [$.NSFontAttributeName, $.NSForegroundColorAttributeName], v = [font, color];
+    var k = [$.NSFontAttributeName, $.NSForegroundColorAttributeName, $.NSParagraphStyleAttributeName], v = [font, color, para];
     if (shadow) { k.push($.NSShadowAttributeName); v.push(shadow); }
     return $.NSDictionary.dictionaryWithObjectsForKeys($(v), $(k));
   }
@@ -275,23 +278,67 @@ function run(a) {
     return { width: Math.ceil(r.size.width), height: Math.ceil(r.size.height) };
   }
   var m1 = measure(s1, f1), m2 = measure(s2, f2);
-  var boxW = Math.max(m1.width, m2.width) + size1, boxH = m1.height + (m2.height ? m2.height + gap : 0) + size1 * 0.4;
+  var textW = Math.max(m1.width, m2.width), textH = m1.height + (m2.height ? m2.height + gap : 0);
+
+  // The patch behind the text (AppKit/Core Image coordinates: y=0 is the bottom row).
+  var pad = Math.round(size1 * 1.3), feather = Math.round(size1 * 0.6);
+  var px = Math.max(0, left - pad), py = Math.max(0, bottom - pad), pw = textW + 2 * pad, ph = textH + 2 * pad;
+
+  // Brightness under the patch (colorAtXY: y=0 is the top row). The brightest quarter counts, so one
+  // bright cloud behind a word is not averaged away by darker parts around it.
   function lin(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
-  var sum = 0, n = 0;                                        // brightness under the text (colorAtXY: y=0 is the top row)
-  for (var i = 0; i < 24; i++) for (var j = 0; j < 8; j++) {
-    var x = Math.round(left + boxW * i / 23), y = Math.round(H - bottom - boxH * j / 7);
-    var c = rep.colorAtXY(Math.min(x, W - 1), Math.max(0, Math.min(y, H - 1)));
+  var lum = [];
+  for (var i = 0; i < 32; i++) for (var j = 0; j < 10; j++) {
+    var x = Math.round(px + pw * i / 31), y = Math.round(H - py - ph * j / 9);
+    var c = rep.colorAtXY(Math.max(0, Math.min(x, W - 1)), Math.max(0, Math.min(y, H - 1)));
     if (c.isNil()) continue;
     c = c.colorUsingColorSpace($.NSColorSpace.sRGBColorSpace);
-    sum += 0.2126 * lin(c.redComponent) + 0.7152 * lin(c.greenComponent) + 0.0722 * lin(c.blueComponent); n++;
+    lum.push(0.2126 * lin(c.redComponent) + 0.7152 * lin(c.greenComponent) + 0.0722 * lin(c.blueComponent));
   }
-  var L = n ? sum / n : 0, light = (L + 0.05) / 0.05 > 1.05 / (L + 0.05);   // WCAG: whichever contrasts more
-  var fg = light ? $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.08, 0.08, 0.08, 0.92) : $.NSColor.colorWithSRGBRedGreenBlueAlpha(1, 1, 1, 0.95);
-  var sh = $.NSShadow.alloc.init;
-  sh.shadowColor = light ? $.NSColor.colorWithWhiteAlpha(1, 0.7) : $.NSColor.colorWithWhiteAlpha(0, 0.75);
-  sh.shadowBlurRadius = size1 * 0.45; sh.shadowOffset = { width: 0, height: 0 };
+  lum.sort(function (p, q) { return q - p; });
+  var top = lum.slice(0, Math.max(1, Math.ceil(lum.length / 4))), L = 0;
+  for (var t = 0; t < top.length; t++) L += top[t]; L = lum.length ? L / top.length : 0;
+  // Black tint so white text reaches about 4:1 contrast: L*(1-tint) <= 0.2125. A light tint always (frosted
+  // look, like the password field), at most 55% on snow or white sky.
+  var tint = Math.min(0.55, Math.max(0.08, 1 - 0.2125 / Math.max(L, 0.000001)));
+
+  // Frosted patch, with AppKit only (Core Image needs the GPU, which the sandbox blocks):
+  // shrink the patch area about 30x and darken it, then scale it back up smoothly = blurred and dimmed.
+  var step = Math.max(4, Math.round(size1 * 0.5)), sw = Math.max(2, Math.round(pw / step)), shh = Math.max(2, Math.round(ph / step));
+  rep.size = { width: W, height: H };                       // 1 point = 1 pixel
+  var src = $.NSImage.alloc.initWithSize({ width: W, height: H }); src.addRepresentation(rep);
+  var small = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+    null, sw, shh, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0);
+  var sctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(small);
+  $.NSGraphicsContext.saveGraphicsState; $.NSGraphicsContext.setCurrentContext(sctx);
+  sctx.imageInterpolation = $.NSImageInterpolationHigh;
+  src.drawInRectFromRectOperationFraction({ origin: { x: 0, y: 0 }, size: { width: sw, height: shh } },
+    { origin: { x: px, y: py }, size: { width: pw, height: ph } }, $.NSCompositingOperationCopy, 1);
+  $.NSColor.colorWithWhiteAlpha(0, tint).set;
+  $.NSRectFillUsingOperation({ origin: { x: 0, y: 0 }, size: { width: sw, height: shh } }, $.NSCompositingOperationSourceOver);
+  sctx.flushGraphics; $.NSGraphicsContext.restoreGraphicsState;
+  var frost = $.NSImage.alloc.initWithSize({ width: sw, height: shh }); frost.addRepresentation(small);
+
   var ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
   $.NSGraphicsContext.saveGraphicsState; $.NSGraphicsContext.setCurrentContext(ctx);
+  ctx.imageInterpolation = $.NSImageInterpolationHigh;
+  // Soft edges: stack rounded rectangles, each a little smaller, so the patch fades in over `feather` pixels.
+  var layers = 14, alpha = 0.28;
+  for (var n = 0; n < layers; n++) {
+    var inset = feather * 2 * n / (layers - 1), r = size1 * 1.2;
+    $.NSGraphicsContext.saveGraphicsState;
+    $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(
+      { origin: { x: px + inset, y: py + inset }, size: { width: pw - 2 * inset, height: ph - 2 * inset } }, r, r).addClip;
+    frost.drawInRectFromRectOperationFraction({ origin: { x: px, y: py }, size: { width: pw, height: ph } },
+      { origin: { x: 0, y: 0 }, size: { width: sw, height: shh } }, $.NSCompositingOperationSourceOver, alpha);
+    $.NSGraphicsContext.restoreGraphicsState;
+  }
+
+  // White text with a soft dark shadow, like the lock screen's clock and name.
+  var fg = $.NSColor.colorWithSRGBRedGreenBlueAlpha(1, 1, 1, 0.96);
+  var sh = $.NSShadow.alloc.init;
+  sh.shadowColor = $.NSColor.colorWithWhiteAlpha(0, 0.45);
+  sh.shadowBlurRadius = size1 * 0.35; sh.shadowOffset = { width: 0, height: 0 };
   var y = bottom;                                             // y grows upward: line 2 at the bottom, line 1 above it
   if (m2.height) { s2.drawWithRectOptionsAttributes({ origin: { x: left, y: y }, size: { width: maxW, height: m2.height } }, wrap, attrs(f2, fg, sh)); y += m2.height + gap; }
   if (m1.height) s1.drawWithRectOptionsAttributes({ origin: { x: left, y: y }, size: { width: maxW, height: m1.height } }, wrap, attrs(f1, fg, sh));
