@@ -248,7 +248,7 @@ geocode() {
             | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end) | join(", ")'
 }
 
-# Draws the caption: bottom-left of the visible part, black or white text by WCAG contrast, soft glow.
+# Draws the caption: bottom-left of the visible part, wrapped to its left third, black or white text by WCAG contrast, soft glow.
 # Runs inside the sandbox: osascript CAPTION_JS IN OUT SCREEN_ASPECT LINE1 LINE2
 read -r -d '' CAPTION_JS <<'JSEOF'
 function run(a) {
@@ -267,9 +267,15 @@ function run(a) {
     return $.NSDictionary.dictionaryWithObjectsForKeys($(v), $(k));
   }
   var s1 = $(a[3] || ""), s2 = $(a[4] || "");
-  var w1 = s1.sizeWithAttributes(attrs(f1, $.NSColor.whiteColor)).width;
-  var w2 = s2.sizeWithAttributes(attrs(f2, $.NSColor.whiteColor)).width;
-  var boxW = Math.min(Math.max(w1, w2) + size1, vw * 0.9), boxH = size1 * 1.8 + (a[4] ? size2 * 1.4 : 0);
+  // Wrap within the left third, so long names never reach the lock screen's centered user name and password box.
+  var maxW = Math.round(vw * 0.34), wrap = $.NSStringDrawingUsesLineFragmentOrigin, gap = size2 * 0.4;
+  function measure(s, font) {
+    if (!s.length) return { width: 0, height: 0 };
+    var r = s.boundingRectWithSizeOptionsAttributes({ width: maxW, height: 100000 }, wrap, attrs(font, $.NSColor.whiteColor));
+    return { width: Math.ceil(r.size.width), height: Math.ceil(r.size.height) };
+  }
+  var m1 = measure(s1, f1), m2 = measure(s2, f2);
+  var boxW = Math.max(m1.width, m2.width) + size1, boxH = m1.height + (m2.height ? m2.height + gap : 0) + size1 * 0.4;
   function lin(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
   var sum = 0, n = 0;                                        // brightness under the text (colorAtXY: y=0 is the top row)
   for (var i = 0; i < 24; i++) for (var j = 0; j < 8; j++) {
@@ -286,9 +292,9 @@ function run(a) {
   sh.shadowBlurRadius = size1 * 0.45; sh.shadowOffset = { width: 0, height: 0 };
   var ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
   $.NSGraphicsContext.saveGraphicsState; $.NSGraphicsContext.setCurrentContext(ctx);
-  var y = bottom;
-  if (a[4]) { s2.drawAtPointWithAttributes({ x: left, y: y }, attrs(f2, fg, sh)); y += size2 * 1.4; }
-  s1.drawAtPointWithAttributes({ x: left, y: y }, attrs(f1, fg, sh));
+  var y = bottom;                                             // y grows upward: line 2 at the bottom, line 1 above it
+  if (m2.height) { s2.drawWithRectOptionsAttributes({ origin: { x: left, y: y }, size: { width: maxW, height: m2.height } }, wrap, attrs(f2, fg, sh)); y += m2.height + gap; }
+  if (m1.height) s1.drawWithRectOptionsAttributes({ origin: { x: left, y: y }, size: { width: maxW, height: m1.height } }, wrap, attrs(f1, fg, sh));
   ctx.flushGraphics; $.NSGraphicsContext.restoreGraphicsState;
   var props = $.NSDictionary.dictionaryWithObjectForKey($(0.9), $.NSImageCompressionFactor);
   return rep.representationUsingTypeProperties($.NSBitmapImageFileTypeJPEG, props).writeToFileAtomically(a[1], true) ? "ok" : "fail";
