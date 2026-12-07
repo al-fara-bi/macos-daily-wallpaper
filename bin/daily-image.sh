@@ -248,7 +248,7 @@ geocode() {
             | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end) | join(", ")'
 }
 
-# Draws the caption: bottom-left of the visible part, wrapped to its left third, black or white text by WCAG contrast, soft glow.
+# Draws the caption: bottom-left of the visible part, wrapped to 36% of its width, black or white text by WCAG contrast, soft glow.
 # Runs inside the sandbox: osascript CAPTION_JS IN OUT SCREEN_ASPECT LINE1 LINE2
 read -r -d '' CAPTION_JS <<'JSEOF'
 function run(a) {
@@ -267,8 +267,8 @@ function run(a) {
     return $.NSDictionary.dictionaryWithObjectsForKeys($(v), $(k));
   }
   var s1 = $(a[3] || ""), s2 = $(a[4] || "");
-  // Wrap within the left third, so long names never reach the lock screen's centered user name and password box.
-  var maxW = Math.round(vw * 0.34), wrap = $.NSStringDrawingUsesLineFragmentOrigin, gap = size2 * 0.4;
+  // Wrap within 36% of the width, so long names never reach the lock screen's centered user name and password box.
+  var maxW = Math.round(vw * 0.36), wrap = $.NSStringDrawingUsesLineFragmentOrigin, gap = size2 * 0.4;
   function measure(s, font) {
     if (!s.length) return { width: 0, height: 0 };
     var r = s.boundingRectWithSizeOptionsAttributes({ width: maxW, height: 100000 }, wrap, attrs(font, $.NSColor.whiteColor));
